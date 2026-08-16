@@ -1,0 +1,34 @@
+# ============================================================
+# render.yaml — Render Blueprint (基础设施即代码)
+#
+# 使用方式:
+#   方式 A: Render Dashboard → "New +" → Blueprint,粘贴本文件
+#   方式 B: 将仓库接入 Render 后,在 Blueprint 页选择本仓库
+#
+# 部署后需手动完成:
+#   1. MONGODB_URI (sync: false) → 在 Render Dashboard 填入 Atlas 连接串
+#   2. CORS_ORIGINS (sync: false) → 填入 Vercel 前端域名(生产)
+# ============================================================
+services:
+  - type: web
+    name: find-toilets-backend
+    runtime: node
+    # 后端位于仓库 backend/ 子目录
+    rootDir: backend
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    # 健康检查: 要求后端实现 GET /api/v1/health 返回 200
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # 注意: Render 会自动注入 PORT 并把流量转发到该端口,
+      # 请不要在此处固定 PORT。后端代码应使用 process.env.PORT || 5000。
+      - key: MONGODB_URI
+        sync: false # 敏感值在 Dashboard 中设置,不写入仓库
+      - key: CORS_ORIGINS
+        sync: false # 逗号分隔;生产环境设为 Vercel 前端域名,如 https://find-toilets.vercel.app
+      - key: OVERPASS_API_URL
+        value: https://overpass-api.de/api/interpreter

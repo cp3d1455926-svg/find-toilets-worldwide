@@ -1,0 +1,69 @@
+# ============================================================
+# deploy.yml — 部署工作流
+# 触发: push 到 main / 手动
+#
+# 说明:
+#   - 前端 → Vercel: 通过 Vercel CLI 构建并部署,需要以下 secrets:
+#       VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+#       可选: NEXT_PUBLIC_API_URL(覆盖 Vercel 项目环境变量)
+#   - 后端 → Render: 通过 Render Deploy Hook 触发,需要 secret:
+#       RENDER_DEPLOY_HOOK_URL
+#
+# 注意: 若你在 Render 已启用 Git 自动部署(autoDeploy: true),
+#       则后端 deploy 步骤与 Git 自动部署会重复触发,二选一即可:
+#       要么在 render.yaml 中设 autoDeploy: false,要么删除本文件的后端 job。
+# ============================================================
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------- 前端 → Vercel ----------
+  deploy-frontend:
+    name: Deploy frontend → Vercel
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel Environment Information
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build Project Artifacts
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy Project Artifacts to Vercel
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+  # ---------- 后端 → Render ----------
+  deploy-backend:
+    name: Deploy backend → Render
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
+    steps:
+      - name: Trigger Render deploy hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: curl --fail --silent --show-error --request POST "$RENDER_DEPLOY_HOOK_URL"

@@ -1,0 +1,77 @@
+# ============================================================
+# docker-compose.yml — 本地开发环境 (MongoDB + 后端 + 前端)
+#
+# 用法:
+#   docker compose up --build      启动全部服务
+#   docker compose up mongodb      只启动数据库(前后端用 npm run dev 手动跑)
+#   docker compose down -v         停止并删除数据卷(注意:会清空本地数据库)
+#
+# 注意:
+#   1. `version` 字段在 Docker Compose V2 中已废弃,仅为兼容旧工具保留,可删除。
+#   2. 前端镜像要求 Dockerfile 在构建阶段通过 ARG 接收 NEXT_PUBLIC_API_URL
+#      (见下方 frontend.build.args 注释),运行时环境变量对 NEXT_PUBLIC_* 无效。
+# ============================================================
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6
+    container_name: find-toilets-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./backend
+    container_name: find-toilets-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=development
+      - MONGODB_URI=mongodb://mongodb:27017/find-toilets
+      - PORT=5000
+      - CORS_ORIGINS=http://localhost:3000
+      - OVERPASS_API_URL=https://overpass-api.de/api/interpreter
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      # 要求后端实现 GET /api/v1/health 返回 200
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Next.js 的 NEXT_PUBLIC_* 变量在**构建时**内联进产物,
+        # 必须通过 build arg 注入,Dockerfile 中需有:
+        #   ARG NEXT_PUBLIC_API_URL
+        #   ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+        #   (且该 ENV 必须出现在 RUN npm run build 之前)
+        NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
+    container_name: find-toilets-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # 运行时环境变量(对 NEXT_PUBLIC_* 无实际效果,保留便于容器内运维排查)
+      - NEXT_PUBLIC_API_URL=http://localhost:5000/api/v1
+    depends_on:
+      - backend
+
+volumes:
+  mongodb_data:
